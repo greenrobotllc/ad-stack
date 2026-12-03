@@ -1,0 +1,33 @@
+{
+	email {$ACME_EMAIL}
+	servers {
+		trusted_proxies static private_ranges
+	}
+}
+
+(common) {
+	encode zstd gzip
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+	# Ad creatives (video) are large and immutable: let clients and CDNs cache them.
+	@media path /storage/creatives/*
+	header @media Cache-Control "public, max-age=2592000, immutable"
+	log {
+		output stdout
+		format json
+	}
+}
+
+{$ADSERVER_DOMAIN} {
+	import common
+	reverse_proxy adserver:8080
+}
+
+{$ADNETWORK_DOMAIN} {
+	import common
+	reverse_proxy adnetwork:8080
+}

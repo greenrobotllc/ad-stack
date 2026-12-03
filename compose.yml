@@ -1,0 +1,110 @@
+# GreenRobot ad stack: adserver (mediation) + Liberty Ad Network on one host.
+#
+#   ../adserver and ../adnetwork are checkouts of the two app repos, next to this folder.
+#   cp .env.example .env  &&  edit  &&  ./scripts/deploy.sh
+#
+# Caddy terminates TLS (automatic Let's Encrypt) for both domains and proxies to the apps.
+# MySQL and Redis are only reachable inside the stack's network.
+
+x-adserver: &adserver
+  image: greenrobot/adserver:local
+  build: { context: ../adserver }
+  restart: unless-stopped
+  env_file: [../adserver/.env]
+  environment: &adserver-env
+    DB_CONNECTION: mysql
+    DB_HOST: mysql
+    DB_DATABASE: adserver
+    DB_USERNAME: adserver
+    DB_PASSWORD: ${ADSERVER_DB_PASSWORD}
+    APP_URL: https://${ADSERVER_DOMAIN}
+    ADNETWORK_URL: https://${ADNETWORK_DOMAIN}
+    REDIS_HOST: redis
+    ADNETWORK_INTERNAL_URL: http://adnetwork:8080
+    TRUSTED_PROXIES: 172.16.0.0/12,10.0.0.0/8,192.168.0.0/16   # Caddy: real client IPs for geo + rate limits
+  volumes: [adserver_storage:/app/storage]
+  depends_on:
+    mysql: { condition: service_healthy }
+    redis: { condition: service_started }
+
+x-adnetwork: &adnetwork
+  image: greenrobot/adnetwork:local
+  build: { context: ../adnetwork }
+  restart: unless-stopped
+  env_file: [../adnetwork/.env]
+  environment: &adnetwork-env
+    DB_CONNECTION: mysql
+    DB_HOST: mysql
+    DB_DATABASE: adnetwork
+    DB_USERNAME: adnetwork
+    DB_PASSWORD: ${ADNETWORK_DB_PASSWORD}
+    APP_URL: https://${ADNETWORK_DOMAIN}
+    REDIS_HOST: redis
+    TRUSTED_PROXIES: 172.16.0.0/12,10.0.0.0/8,192.168.0.0/16
+  volumes: [adnetwork_storage:/app/storage]
+  depends_on:
+    mysql: { condition: service_healthy }
+    redis: { condition: service_started }
+
+services:
+  caddy:
+    image: caddy:2.10-alpine
+    restart: unless-stopped
+    ports: ["80:80", "443:443", "443:443/udp"]
+    environment:
+      ADSERVER_DOMAIN: ${ADSERVER_DOMAIN:?set ADSERVER_DOMAIN in .env}
+      ADNETWORK_DOMAIN: ${ADNETWORK_DOMAIN:?set ADNETWORK_DOMAIN in .env}
+      ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL in .env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on: [adserver, adnetwork]
+
+  adserver:
+    <<: *adserver
+  adserver-worker:
+    <<: *adserver
+    command: ["php", "artisan", "queue:work", "--sleep=1", "--tries=3", "--max-time=3600"]
+  adserver-scheduler:
+    <<: *adserver
+    command: ["php", "artisan", "schedule:work"]
+
+  adnetwork:
+    <<: *adnetwork
+  adnetwork-worker:
+    <<: *adnetwork
+    command: ["php", "artisan", "queue:work", "--sleep=1", "--tries=8", "--max-time=3600"]
+  adnetwork-scheduler:
+    <<: *adnetwork
+    command: ["php", "artisan", "schedule:work"]
+
+  mysql:
+    image: mysql:8.4
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?set MYSQL_ROOT_PASSWORD in .env}
+      ADSERVER_DB_PASSWORD: ${ADSERVER_DB_PASSWORD:?}
+      ADNETWORK_DB_PASSWORD: ${ADNETWORK_DB_PASSWORD:?}
+    command: ["--innodb-buffer-pool-size=${MYSQL_BUFFER_POOL:-1G}", "--skip-name-resolve"]
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./mysql-init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-p${MYSQL_ROOT_PASSWORD}"]
+      interval: 5s
+      retries: 30
+
+  redis:
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "512mb", "--maxmemory-policy", "noeviction"]
+    volumes: [redis_data:/data]
+
+volumes:
+  caddy_data: {}
+  caddy_config: {}
+  mysql_data: {}
+  redis_data: {}
+  adserver_storage: {}
+  adnetwork_storage: {}
