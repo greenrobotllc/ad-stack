@@ -14,6 +14,17 @@ Runs the [GreenRobot Adserver](https://github.com/greenrobotllc/adserver) (media
 The adserver reaches the network over the stack's private network (`ADNETWORK_INTERNAL_URL`), so
 mediation adds no public round trip; the network still hands out its public URLs.
 
+## Local development
+
+```bash
+./scripts/dev.sh          # fresh demo data each run;  --keep to keep it
+```
+
+Starts the network on http://127.0.0.1:8001 and the adserver on http://127.0.0.1:8002 with SQLite, seeds demo
+accounts (password `password`), connects the adserver to the network with a generated API key and creates a
+rewarded zone (network first, house ad second). Needs PHP 8.3+, Composer, Node and the two app checkouts next to
+this folder. Nothing here is for production: the demo seeders refuse to run unless `APP_ENV=local`.
+
 ## Size
 
 One small VPS is plenty to start. Rough numbers for a 30-second 720p creative (~5 MB):
