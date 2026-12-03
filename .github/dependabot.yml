@@ -1,6 +1,0 @@
-# Keeps the pinned images in compose.yml (Caddy, MySQL, Redis) current.
-version: 2
-updates:
-  - package-ecosystem: docker-compose
-    directory: /
-    schedule: { interval: weekly }
